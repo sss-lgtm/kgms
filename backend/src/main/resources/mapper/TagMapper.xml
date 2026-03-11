@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hjc.kgms.mapper.TagMapper">
+
+    <sql id="VisibilityFilter">
+        <if test="isPrincipal == false">
+            AND (
+                r.visibility = 'PUBLIC'
+                OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{currentUserId})
+                OR (
+                    r.visibility = 'CLASS_ONLY'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM kg_resource_class rcv
+                        WHERE rcv.resource_id = r.id
+                          AND rcv.class_id = #{currentClassId}
+                    )
+                )
+            )
+        </if>
+    </sql>
+
+    <select id="selectAll" resultType="com.hjc.kgms.model.entity.KgTag">
+        SELECT id, tag_name, created_at, updated_at
+        FROM kg_tag
+        ORDER BY id DESC
+    </select>
+
+    <select id="selectById" resultType="com.hjc.kgms.model.entity.KgTag">
+        SELECT id, tag_name, created_at, updated_at
+        FROM kg_tag
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insert" parameterType="com.hjc.kgms.model.entity.KgTag" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO kg_tag(tag_name, created_at, updated_at)
+        VALUES (#{tagName}, NOW(), NOW())
+    </insert>
+
+    <update id="update" parameterType="com.hjc.kgms.model.entity.KgTag">
+        UPDATE kg_tag
+        SET tag_name = #{tagName},
+            updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM kg_tag
+        WHERE id = #{id}
+    </delete>
+
+    <select id="selectOptionsByResourceId" resultType="com.hjc.kgms.model.vo.SimpleOptionVO">
+        SELECT t.id, t.tag_name AS name
+        FROM kg_resource_tag rt
+                 INNER JOIN kg_tag t ON t.id = rt.tag_id
+        WHERE rt.resource_id = #{resourceId}
+        ORDER BY t.id
+    </select>
+
+    <select id="selectHotTags" resultType="com.hjc.kgms.model.vo.HotTagVO">
+        SELECT t.id AS tag_id, t.tag_name, COUNT(1) AS use_count
+        FROM kg_resource_tag rt
+                 INNER JOIN kg_tag t ON t.id = rt.tag_id
+                 INNER JOIN kg_resource r ON r.id = rt.resource_id
+        WHERE 1 = 1
+        <include refid="VisibilityFilter"/>
+        GROUP BY t.id, t.tag_name
+        ORDER BY use_count DESC, t.id DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

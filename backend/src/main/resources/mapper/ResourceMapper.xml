@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hjc.kgms.mapper.ResourceMapper">
+
+    <sql id="SearchWhere">
+        <where>
+            <if test="f.keyword != null and f.keyword != ''">
+                (
+                    MATCH(r.title, r.original_filename, r.description, r.searchable_text)
+                    AGAINST(#{f.keyword} IN BOOLEAN MODE)
+                    OR r.title LIKE CONCAT('%', #{f.keyword}, '%')
+                    OR r.original_filename LIKE CONCAT('%', #{f.keyword}, '%')
+                    OR r.description LIKE CONCAT('%', #{f.keyword}, '%')
+                )
+            </if>
+
+            <if test="f.classIds != null and f.classIds.size() > 0">
+                AND rc.class_id IN
+                <foreach collection="f.classIds" item="cid" open="(" separator="," close=")">
+                    #{cid}
+                </foreach>
+            </if>
+
+            <if test="f.themeIds != null and f.themeIds.size() > 0">
+                AND rt.theme_id IN
+                <foreach collection="f.themeIds" item="tid" open="(" separator="," close=")">
+                    #{tid}
+                </foreach>
+            </if>
+
+            <if test="f.uploaderId != null">
+                AND r.uploader_id = #{f.uploaderId}
+            </if>
+
+            <if test="f.fileTypes != null and f.fileTypes.size() > 0">
+                AND r.file_type IN
+                <foreach collection="f.fileTypes" item="ft" open="(" separator="," close=")">
+                    #{ft}
+                </foreach>
+            </if>
+
+            <if test="f.startDate != null">
+                AND r.activity_date <![CDATA[>=]]> #{f.startDate}
+            </if>
+            <if test="f.endDate != null">
+                AND r.activity_date <![CDATA[<=]]> #{f.endDate}
+            </if>
+
+            <if test="isPrincipal == false">
+                AND (
+                    r.visibility = 'PUBLIC'
+                    OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{currentUserId})
+                    OR (
+                        r.visibility = 'CLASS_ONLY'
+                        AND EXISTS (
+                            SELECT 1
+                            FROM kg_resource_class rcv
+                            WHERE rcv.resource_id = r.id
+                              AND rcv.class_id = #{currentClassId}
+                        )
+                    )
+                )
+            </if>
+        </where>
+    </sql>
+
+    <insert id="insert" parameterType="com.hjc.kgms.model.entity.KgResource" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO kg_resource(
+            title,
+            original_filename,
+            object_key,
+            storage_provider,
+            file_url,
+            file_size,
+            file_type,
+            mime_type,
+            description,
+            uploader_id,
+            visibility,
+            activity_date,
+            extracted_metadata,
+            searchable_text,
+            created_at,
+            updated_at
+        ) VALUES (
+            #{title},
+            #{originalFilename},
+            #{objectKey},
+            #{storageProvider},
+            #{fileUrl},
+            #{fileSize},
+            #{fileType},
+            #{mimeType},
+            #{description},
+            #{uploaderId},
+            #{visibility},
+            #{activityDate},
+            #{extractedMetadata},
+            #{searchableText},
+            NOW(),
+            NOW()
+        )
+    </insert>
+
+    <update id="update" parameterType="com.hjc.kgms.model.entity.KgResource">
+        UPDATE kg_resource
+        SET title = #{title},
+            description = #{description},
+            visibility = #{visibility},
+            activity_date = #{activityDate},
+            updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <select id="selectById" resultType="com.hjc.kgms.model.entity.KgResource">
+        SELECT id,
+               title,
+               original_filename,
+               object_key,
+               storage_provider,
+               file_url,
+               file_size,
+               file_type,
+               mime_type,
+               description,
+               uploader_id,
+               visibility,
+               activity_date,
+               extracted_metadata,
+               searchable_text,
+               created_at,
+               updated_at
+        FROM kg_resource
+        WHERE id = #{id}
+        LIMIT 1
+    </select>
+
+    <select id="selectVoById" resultType="com.hjc.kgms.model.vo.ResourceVO">
+        SELECT r.id,
+               r.title,
+               r.original_filename,
+               r.file_url,
+               r.file_size,
+               r.file_type,
+               r.mime_type,
+               r.description,
+               r.uploader_id,
+               u.real_name AS uploader_name,
+               r.visibility,
+               r.activity_date,
+               r.extracted_metadata,
+               r.created_at
+        FROM kg_resource r
+                 LEFT JOIN sys_user u ON u.id = r.uploader_id
+        WHERE r.id = #{id}
+        LIMIT 1
+    </select>
+
+    <delete id="deleteById">
+        DELETE FROM kg_resource WHERE id = #{id}
+    </delete>
+
+    <delete id="deleteResourceClasses">
+        DELETE FROM kg_resource_class WHERE resource_id = #{resourceId}
+    </delete>
+
+    <delete id="deleteResourceThemes">
+        DELETE FROM kg_resource_theme WHERE resource_id = #{resourceId}
+    </delete>
+
+    <delete id="deleteResourceTags">
+        DELETE FROM kg_resource_tag WHERE resource_id = #{resourceId}
+    </delete>
+
+    <insert id="insertResourceClass">
+        INSERT INTO kg_resource_class(resource_id, class_id)
+        VALUES (#{resourceId}, #{classId})
+    </insert>
+
+    <insert id="insertResourceTheme">
+        INSERT INTO kg_resource_theme(resource_id, theme_id)
+        VALUES (#{resourceId}, #{themeId})
+    </insert>
+
+    <insert id="insertResourceTag">
+        INSERT INTO kg_resource_tag(resource_id, tag_id)
+        VALUES (#{resourceId}, #{tagId})
+    </insert>
+
+    <select id="search" resultType="com.hjc.kgms.model.vo.ResourceVO">
+        SELECT DISTINCT r.id,
+                        r.title,
+                        r.original_filename,
+                        r.file_url,
+                        r.file_size,
+                        r.file_type,
+                        r.mime_type,
+                        r.description,
+                        r.uploader_id,
+                        u.real_name AS uploader_name,
+                        r.visibility,
+                        r.activity_date,
+                        r.extracted_metadata,
+                        r.created_at
+        FROM kg_resource r
+                 LEFT JOIN sys_user u ON u.id = r.uploader_id
+                 LEFT JOIN kg_resource_class rc ON rc.resource_id = r.id
+                 LEFT JOIN kg_resource_theme rt ON rt.resource_id = r.id
+        <include refid="SearchWhere"/>
+        <choose>
+            <when test="f.sortBy == 'file_size'">
+                ORDER BY r.file_size
+            </when>
+            <when test="f.sortBy == 'activity_date'">
+                ORDER BY r.activity_date
+            </when>
+            <when test="f.sortBy == 'title'">
+                ORDER BY r.title
+            </when>
+            <otherwise>
+                ORDER BY r.created_at
+            </otherwise>
+        </choose>
+        <choose>
+            <when test="f.sortOrder == 'asc' or f.sortOrder == 'ASC'"> ASC </when>
+            <otherwise> DESC </otherwise>
+        </choose>
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="countSearch" resultType="long">
+        SELECT COUNT(DISTINCT r.id)
+        FROM kg_resource r
+                 LEFT JOIN kg_resource_class rc ON rc.resource_id = r.id
+                 LEFT JOIN kg_resource_theme rt ON rt.resource_id = r.id
+        <include refid="SearchWhere"/>
+    </select>
+
+    <select id="selectRecent" resultType="com.hjc.kgms.model.vo.ResourceVO">
+        SELECT r.id,
+               r.title,
+               r.original_filename,
+               r.file_url,
+               r.file_size,
+               r.file_type,
+               r.mime_type,
+               r.description,
+               r.uploader_id,
+               u.real_name AS uploader_name,
+               r.visibility,
+               r.activity_date,
+               r.extracted_metadata,
+               r.created_at
+        FROM kg_resource r
+                 LEFT JOIN sys_user u ON u.id = r.uploader_id
+        <where>
+            <if test="isPrincipal == false">
+                (
+                    r.visibility = 'PUBLIC'
+                    OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{currentUserId})
+                    OR (
+                        r.visibility = 'CLASS_ONLY'
+                        AND EXISTS (
+                            SELECT 1
+                            FROM kg_resource_class rcv
+                            WHERE rcv.resource_id = r.id
+                              AND rcv.class_id = #{currentClassId}
+                        )
+                    )
+                )
+            </if>
+        </where>
+        ORDER BY r.created_at DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectFavorites" resultType="com.hjc.kgms.model.vo.ResourceVO">
+        SELECT r.id,
+               r.title,
+               r.original_filename,
+               r.file_url,
+               r.file_size,
+               r.file_type,
+               r.mime_type,
+               r.description,
+               r.uploader_id,
+               u.real_name AS uploader_name,
+               r.visibility,
+               r.activity_date,
+               r.extracted_metadata,
+               r.created_at
+        FROM kg_favorite f
+                 INNER JOIN kg_resource r ON r.id = f.resource_id
+                 LEFT JOIN sys_user u ON u.id = r.uploader_id
+        WHERE f.user_id = #{userId}
+        <if test="isPrincipal == false">
+            AND (
+                r.visibility = 'PUBLIC'
+                OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{userId})
+                OR (
+                    r.visibility = 'CLASS_ONLY'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM kg_resource_class rcv
+                        WHERE rcv.resource_id = r.id
+                          AND rcv.class_id = #{currentClassId}
+                    )
+                )
+            )
+        </if>
+        ORDER BY f.created_at DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="countFavorites" resultType="long">
+        SELECT COUNT(1)
+        FROM kg_favorite f
+                 INNER JOIN kg_resource r ON r.id = f.resource_id
+        WHERE f.user_id = #{userId}
+        <if test="isPrincipal == false">
+            AND (
+                r.visibility = 'PUBLIC'
+                OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{userId})
+                OR (
+                    r.visibility = 'CLASS_ONLY'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM kg_resource_class rcv
+                        WHERE rcv.resource_id = r.id
+                          AND rcv.class_id = #{currentClassId}
+                    )
+                )
+            )
+        </if>
+    </select>
+</mapper>

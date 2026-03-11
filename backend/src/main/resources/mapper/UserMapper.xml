@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hjc.kgms.mapper.UserMapper">
+
+    <select id="selectByUsername" resultType="com.hjc.kgms.model.entity.SysUser">
+        SELECT id, username, password, real_name, class_id, enabled, created_at, updated_at
+        FROM sys_user
+        WHERE username = #{username}
+        LIMIT 1
+    </select>
+
+    <select id="selectById" resultType="com.hjc.kgms.model.entity.SysUser">
+        SELECT id, username, password, real_name, class_id, enabled, created_at, updated_at
+        FROM sys_user
+        WHERE id = #{id}
+        LIMIT 1
+    </select>
+
+    <select id="selectRoleCodesByUserId" resultType="string">
+        SELECT r.role_code
+        FROM sys_user_role ur
+                 INNER JOIN sys_role r ON ur.role_id = r.id
+        WHERE ur.user_id = #{userId}
+        ORDER BY r.id
+    </select>
+
+    <select id="selectUsers" resultType="com.hjc.kgms.model.vo.UserVO">
+        SELECT u.id,
+               u.username,
+               u.real_name,
+               u.class_id,
+               c.class_name,
+               u.enabled,
+               u.created_at,
+               GROUP_CONCAT(r.role_code ORDER BY r.id SEPARATOR ',') AS roles_csv
+        FROM sys_user u
+                 LEFT JOIN kg_class c ON c.id = u.class_id
+                 LEFT JOIN sys_user_role ur ON ur.user_id = u.id
+                 LEFT JOIN sys_role r ON r.id = ur.role_id
+        <where>
+            <if test="keyword != null and keyword != ''">
+                (u.username LIKE CONCAT('%', #{keyword}, '%')
+                OR u.real_name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+        </where>
+        GROUP BY u.id, u.username, u.real_name, u.class_id, c.class_name, u.enabled, u.created_at
+        ORDER BY u.created_at DESC
+    </select>
+
+    <select id="countByUsername" resultType="int">
+        SELECT COUNT(1)
+        FROM sys_user
+        WHERE username = #{username}
+        <if test="excludeId != null">
+            AND id != #{excludeId}
+        </if>
+    </select>
+
+    <insert id="insertUser" parameterType="com.hjc.kgms.model.entity.SysUser" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sys_user(username, password, real_name, class_id, enabled, created_at, updated_at)
+        VALUES (#{username}, #{password}, #{realName}, #{classId}, #{enabled}, NOW(), NOW())
+    </insert>
+
+    <update id="updateUser" parameterType="com.hjc.kgms.model.entity.SysUser">
+        UPDATE sys_user
+        SET real_name  = #{realName},
+            class_id   = #{classId},
+            enabled    = #{enabled},
+            updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteUserRolesByUserId">
+        DELETE FROM sys_user_role
+        WHERE user_id = #{userId}
+    </delete>
+
+    <insert id="insertUserRole">
+        INSERT INTO sys_user_role(user_id, role_id)
+        VALUES (#{userId}, #{roleId})
+    </insert>
+
+    <select id="selectRoleIdsByCodes" resultType="long">
+        SELECT id
+        FROM sys_role
+        WHERE role_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">
+            #{code}
+        </foreach>
+    </select>
+</mapper>
