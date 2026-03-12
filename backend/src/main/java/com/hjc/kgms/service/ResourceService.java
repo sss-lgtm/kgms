@@ -6,6 +6,7 @@ import com.hjc.kgms.model.dto.ResourceUploadDTO;
 import com.hjc.kgms.model.dto.SearchFilterDTO;
 import com.hjc.kgms.model.vo.HotTagVO;
 import com.hjc.kgms.model.vo.ResourceVO;
+import com.hjc.kgms.model.vo.UploadBatchResultVO;
 import com.hjc.kgms.security.AuthUserDetails;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -13,7 +14,7 @@ import java.io.InputStream;
 import java.util.List;
 
 public interface ResourceService {
-    List<ResourceVO> upload(MultipartFile[] files, ResourceUploadDTO dto, AuthUserDetails currentUser);
+    UploadBatchResultVO upload(MultipartFile[] files, ResourceUploadDTO dto, AuthUserDetails currentUser);
 
     ResourceVO getById(Long id, AuthUserDetails currentUser);
 

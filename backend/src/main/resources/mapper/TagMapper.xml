@@ -5,8 +5,8 @@
     <sql id="VisibilityFilter">
         <if test="isPrincipal == false">
             AND (
-                r.visibility = 'PUBLIC'
-                OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{currentUserId})
+                r.uploader_id = #{currentUserId}
+                OR r.visibility = 'PUBLIC'
                 OR (
                     r.visibility = 'CLASS_ONLY'
                     AND EXISTS (

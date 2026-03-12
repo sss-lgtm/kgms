@@ -48,8 +48,8 @@
 
             <if test="isPrincipal == false">
                 AND (
-                    r.visibility = 'PUBLIC'
-                    OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{currentUserId})
+                    r.uploader_id = #{currentUserId}
+                    OR r.visibility = 'PUBLIC'
                     OR (
                         r.visibility = 'CLASS_ONLY'
                         AND EXISTS (
@@ -256,8 +256,8 @@
         <where>
             <if test="isPrincipal == false">
                 (
-                    r.visibility = 'PUBLIC'
-                    OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{currentUserId})
+                    r.uploader_id = #{currentUserId}
+                    OR r.visibility = 'PUBLIC'
                     OR (
                         r.visibility = 'CLASS_ONLY'
                         AND EXISTS (
@@ -295,8 +295,8 @@
         WHERE f.user_id = #{userId}
         <if test="isPrincipal == false">
             AND (
-                r.visibility = 'PUBLIC'
-                OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{userId})
+                r.uploader_id = #{userId}
+                OR r.visibility = 'PUBLIC'
                 OR (
                     r.visibility = 'CLASS_ONLY'
                     AND EXISTS (
@@ -319,8 +319,8 @@
         WHERE f.user_id = #{userId}
         <if test="isPrincipal == false">
             AND (
-                r.visibility = 'PUBLIC'
-                OR (r.visibility = 'PRIVATE' AND r.uploader_id = #{userId})
+                r.uploader_id = #{userId}
+                OR r.visibility = 'PUBLIC'
                 OR (
                     r.visibility = 'CLASS_ONLY'
                     AND EXISTS (

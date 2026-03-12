@@ -106,6 +106,12 @@
     </el-row>
 
     <el-dialog :visible.sync="uploadVisible" width="760px" title="上传资源" :close-on-click-modal="false">
+      <el-alert
+        type="info"
+        :closable="false"
+        title="文件名规则：{班级名}_{活动主题}_{创建日期}，示例：彩虹班_安全教育_2026-03-12.jpg"
+        style="margin-bottom: 12px;"
+      />
       <el-form :model="uploadForm" label-width="90px">
         <el-form-item label="标题(单文件)">
           <el-input v-model="uploadForm.title" placeholder="多文件上传时自动使用原文件名" />
@@ -124,7 +130,13 @@
           <el-date-picker v-model="uploadForm.activityDate" value-format="yyyy-MM-dd" type="date" />
         </el-form-item>
         <el-form-item label="班级">
-          <el-select v-model="uploadForm.classIds" multiple clearable style="width: 100%;">
+          <el-select
+            v-model="uploadForm.classIds"
+            multiple
+            clearable
+            style="width: 100%;"
+            :disabled="!isPrincipal && uploadForm.visibility === 'CLASS_ONLY'"
+          >
             <el-option v-for="item in classOptions" :key="item.id" :label="item.className" :value="item.id" />
           </el-select>
         </el-form-item>
@@ -154,6 +166,24 @@
           <el-progress v-if="uploadProgress > 0" :percentage="uploadProgress" style="margin-top: 10px;" />
         </el-form-item>
       </el-form>
+      <div v-if="uploadResult" class="upload-result">
+        <el-alert
+          :type="uploadResult.failCount > 0 ? 'warning' : 'success'"
+          :closable="false"
+          :title="`上传结果：共 ${uploadResult.totalCount} 个，成功 ${uploadResult.successCount} 个，失败 ${uploadResult.failCount} 个`"
+        />
+        <el-table
+          v-if="uploadResult.failedList && uploadResult.failedList.length"
+          :data="uploadResult.failedList"
+          size="mini"
+          border
+          stripe
+          style="margin-top: 10px;"
+        >
+          <el-table-column prop="originalFilename" label="失败文件" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="reason" label="失败原因" min-width="300" show-overflow-tooltip />
+        </el-table>
+      </div>
       <span slot="footer">
         <el-button @click="uploadVisible = false">取消</el-button>
         <el-button type="primary" :loading="uploading" @click="submitUpload">开始上传</el-button>
@@ -179,7 +209,13 @@
           <el-date-picker v-model="editForm.activityDate" value-format="yyyy-MM-dd" type="date" />
         </el-form-item>
         <el-form-item label="班级">
-          <el-select v-model="editForm.classIds" multiple clearable style="width: 100%;">
+          <el-select
+            v-model="editForm.classIds"
+            multiple
+            clearable
+            style="width: 100%;"
+            :disabled="!isPrincipal && editForm.visibility === 'CLASS_ONLY'"
+          >
             <el-option v-for="item in classOptions" :key="item.id" :label="item.className" :value="item.id" />
           </el-select>
         </el-form-item>
@@ -269,6 +305,7 @@ export default {
       uploading: false,
       uploadProgress: 0,
       uploadFiles: [],
+      uploadResult: null,
       uploadForm: {
         title: '',
         description: '',
@@ -300,8 +337,23 @@ export default {
     currentUser() {
       return this.$store.state.user || {};
     },
+    ownClassId() {
+      return this.currentUser.classId || null;
+    },
     isPrincipal() {
       return this.$store.getters.isPrincipal;
+    }
+  },
+  watch: {
+    'uploadForm.visibility'(value) {
+      if (value === 'CLASS_ONLY') {
+        this.enforceClassOnlyBinding('upload');
+      }
+    },
+    'editForm.visibility'(value) {
+      if (value === 'CLASS_ONLY') {
+        this.enforceClassOnlyBinding('edit');
+      }
     }
   },
   created() {
@@ -379,6 +431,7 @@ export default {
       this.uploadVisible = true;
       this.uploadProgress = 0;
       this.uploadFiles = [];
+      this.uploadResult = null;
       this.uploadForm = {
         title: '',
         description: '',
@@ -388,6 +441,7 @@ export default {
         themeIds: [],
         tagIds: []
       };
+      this.enforceClassOnlyBinding('upload');
     },
     onFileChange(file, fileList) {
       this.uploadFiles = fileList;
@@ -400,6 +454,7 @@ export default {
         this.$message.warning('请先选择文件');
         return;
       }
+      this.enforceClassOnlyBinding('upload');
       const formData = new FormData();
       this.uploadFiles.forEach(item => {
         formData.append('files', item.raw);
@@ -414,12 +469,22 @@ export default {
 
       this.uploading = true;
       try {
-        await uploadResources(formData, evt => {
+        const result = await uploadResources(formData, evt => {
           if (!evt.total) return;
           this.uploadProgress = Math.round((evt.loaded / evt.total) * 100);
         });
-        this.$message.success('上传成功');
-        this.uploadVisible = false;
+        this.uploadResult = result || null;
+        const successCount = (result && result.successCount) || 0;
+        const failCount = (result && result.failCount) || 0;
+        if (failCount === 0) {
+          this.$message.success(`上传成功，共 ${successCount} 个文件`);
+          this.uploadVisible = false;
+          this.uploadFiles = [];
+        } else if (successCount > 0) {
+          this.$message.warning(`上传完成：成功 ${successCount} 个，失败 ${failCount} 个`);
+        } else {
+          this.$message.error(`上传失败，共 ${failCount} 个文件`);
+        }
         await Promise.all([this.loadRecords(), this.loadSideData()]);
       } finally {
         this.uploading = false;
@@ -436,9 +501,11 @@ export default {
         themeIds: (row.themes || []).map(t => t.id),
         tagIds: (row.tags || []).map(t => t.id)
       };
+      this.enforceClassOnlyBinding('edit');
       this.editVisible = true;
     },
     async submitEdit() {
+      this.enforceClassOnlyBinding('edit');
       await updateResource(this.editForm.id, {
         title: this.editForm.title,
         description: this.editForm.description,
@@ -493,6 +560,20 @@ export default {
     async changeFavoritePage(pageNo) {
       this.favoritePageNo = pageNo;
       await this.loadFavorites();
+    },
+    enforceClassOnlyBinding(mode) {
+      if (this.isPrincipal) {
+        return;
+      }
+      if (!this.ownClassId) {
+        return;
+      }
+      if (mode === 'upload' && this.uploadForm.visibility === 'CLASS_ONLY') {
+        this.uploadForm.classIds = [this.ownClassId];
+      }
+      if (mode === 'edit' && this.editForm.visibility === 'CLASS_ONLY') {
+        this.editForm.classIds = [this.ownClassId];
+      }
     }
   }
 };
@@ -555,5 +636,9 @@ export default {
   margin-top: 14px;
   display: flex;
   justify-content: flex-end;
+}
+
+.upload-result {
+  margin-top: 6px;
 }
 </style>

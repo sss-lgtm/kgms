@@ -11,14 +11,20 @@ import com.hjc.kgms.mapper.ThemeMapper;
 import com.hjc.kgms.model.dto.ResourceUpdateDTO;
 import com.hjc.kgms.model.dto.ResourceUploadDTO;
 import com.hjc.kgms.model.dto.SearchFilterDTO;
+import com.hjc.kgms.model.entity.KgClass;
 import com.hjc.kgms.model.entity.KgResource;
+import com.hjc.kgms.model.entity.KgTheme;
 import com.hjc.kgms.model.vo.HotTagVO;
 import com.hjc.kgms.model.vo.ResourceVO;
+import com.hjc.kgms.model.vo.UploadBatchResultVO;
+import com.hjc.kgms.model.vo.UploadFailedItemVO;
 import com.hjc.kgms.security.AuthUserDetails;
 import com.hjc.kgms.service.MetadataExtractService;
 import com.hjc.kgms.service.ResourceService;
 import com.hjc.kgms.storage.StorageManager;
 import com.hjc.kgms.storage.StorageResult;
+import com.hjc.kgms.util.FilenameMetaParser;
+import com.hjc.kgms.util.FilenameParseResult;
 import com.hjc.kgms.util.MetadataExtractResult;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -31,8 +37,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -48,6 +56,7 @@ public class ResourceServiceImpl implements ResourceService {
     private final FavoriteMapper favoriteMapper;
     private final MetadataExtractService metadataExtractService;
     private final StorageManager storageManager;
+    private final FilenameMetaParser filenameMetaParser;
 
     public ResourceServiceImpl(ResourceMapper resourceMapper,
                                ClassMapper classMapper,
@@ -55,7 +64,8 @@ public class ResourceServiceImpl implements ResourceService {
                                TagMapper tagMapper,
                                FavoriteMapper favoriteMapper,
                                MetadataExtractService metadataExtractService,
-                               StorageManager storageManager) {
+                               StorageManager storageManager,
+                               FilenameMetaParser filenameMetaParser) {
         this.resourceMapper = resourceMapper;
         this.classMapper = classMapper;
         this.themeMapper = themeMapper;
@@ -63,36 +73,53 @@ public class ResourceServiceImpl implements ResourceService {
         this.favoriteMapper = favoriteMapper;
         this.metadataExtractService = metadataExtractService;
         this.storageManager = storageManager;
+        this.filenameMetaParser = filenameMetaParser;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public List<ResourceVO> upload(MultipartFile[] files, ResourceUploadDTO dto, AuthUserDetails currentUser) {
+    public UploadBatchResultVO upload(MultipartFile[] files, ResourceUploadDTO dto, AuthUserDetails currentUser) {
         if (files == null || files.length == 0) {
             throw new BusinessException("至少上传一个文件");
         }
 
-        List<Long> classIds = parseCsvIds(dto.getClassIds());
-        List<Long> themeIds = parseCsvIds(dto.getThemeIds());
+        List<Long> manualClassIds = parseCsvIds(dto.getClassIds());
+        List<Long> manualThemeIds = parseCsvIds(dto.getThemeIds());
         List<Long> tagIds = parseCsvIds(dto.getTagIds());
+        LocalDate manualActivityDate = dto.getActivityDate();
 
         String visibility = normalizeVisibility(dto.getVisibility());
-        if (ResourceVisibility.CLASS_ONLY.name().equals(visibility)
-                && (classIds == null || classIds.isEmpty())
-                && currentUser.getClassId() != null) {
-            classIds = Collections.singletonList(currentUser.getClassId());
-        }
+        Map<String, Long> classNameMap = buildClassNameMap();
+        Map<String, Long> themeNameMap = buildThemeNameMap();
 
-        List<ResourceVO> result = new ArrayList<>();
+        List<ResourceVO> successList = new ArrayList<>();
+        List<UploadFailedItemVO> failedList = new ArrayList<>();
 
         for (MultipartFile file : files) {
             if (file == null || file.isEmpty()) {
+                failedList.add(buildFailedItem(file == null ? "" : file.getOriginalFilename(), "文件为空，跳过上传"));
                 continue;
             }
-            MetadataExtractResult extracted = metadataExtractService.extract(file);
-            String objectKey = buildObjectKey(file.getOriginalFilename());
-            try (InputStream is = file.getInputStream()) {
-                StorageResult storage = storageManager.upload(objectKey, is, file.getSize(), file.getContentType());
+
+            StorageResult storage = null;
+            Long resourceId = null;
+            try {
+                ResolvedUploadFields fields = resolveUploadFields(
+                        file,
+                        manualClassIds,
+                        manualThemeIds,
+                        manualActivityDate,
+                        classNameMap,
+                        themeNameMap,
+                        visibility,
+                        currentUser
+                );
+
+                MetadataExtractResult extracted = metadataExtractService.extract(file);
+                String objectKey = buildObjectKey(file.getOriginalFilename());
+                try (InputStream is = file.getInputStream()) {
+                    storage = storageManager.upload(objectKey, is, file.getSize(), file.getContentType());
+                }
 
                 KgResource resource = new KgResource();
                 resource.setTitle(buildTitle(dto.getTitle(), file.getOriginalFilename(), files.length));
@@ -106,17 +133,31 @@ public class ResourceServiceImpl implements ResourceService {
                 resource.setDescription(dto.getDescription());
                 resource.setUploaderId(currentUser.getId());
                 resource.setVisibility(visibility);
-                resource.setActivityDate(dto.getActivityDate());
+                resource.setActivityDate(fields.getActivityDate());
                 resource.setExtractedMetadata(extracted.getMetadataJson());
                 resource.setSearchableText(extracted.getSearchableText());
 
                 resourceMapper.insert(resource);
-                bindRelations(resource.getId(), classIds, themeIds, tagIds);
-                result.add(getById(resource.getId(), currentUser));
+                resourceId = resource.getId();
+                bindRelations(resource.getId(), fields.getClassIds(), fields.getThemeIds(), tagIds);
+                successList.add(getById(resource.getId(), currentUser));
+            } catch (BusinessException ex) {
+                cleanupFailedResource(resourceId);
+                safeDeleteObject(storage);
+                failedList.add(buildFailedItem(file.getOriginalFilename(), ex.getMessage()));
             } catch (Exception ex) {
-                throw new BusinessException(500, "上传失败: " + ex.getMessage());
+                cleanupFailedResource(resourceId);
+                safeDeleteObject(storage);
+                failedList.add(buildFailedItem(file.getOriginalFilename(), "上传失败: " + ex.getMessage()));
             }
         }
+
+        UploadBatchResultVO result = new UploadBatchResultVO();
+        result.setTotalCount(files.length);
+        result.setSuccessCount(successList.size());
+        result.setFailCount(failedList.size());
+        result.setSuccessList(successList);
+        result.setFailedList(failedList);
         return result;
     }
 
@@ -151,12 +192,7 @@ public class ResourceServiceImpl implements ResourceService {
         resourceMapper.deleteResourceThemes(id);
         resourceMapper.deleteResourceTags(id);
 
-        List<Long> classIds = dto.getClassIds();
-        if (ResourceVisibility.CLASS_ONLY.name().equals(existing.getVisibility())
-                && (classIds == null || classIds.isEmpty())
-                && currentUser.getClassId() != null) {
-            classIds = Collections.singletonList(currentUser.getClassId());
-        }
+        List<Long> classIds = normalizeClassIdsForVisibility(dto.getClassIds(), existing.getVisibility(), currentUser);
         bindRelations(id, classIds, dto.getThemeIds(), dto.getTagIds());
 
         return getById(id, currentUser);
@@ -249,6 +285,103 @@ public class ResourceServiceImpl implements ResourceService {
         return storageManager.download(resource.getStorageProvider(), resource.getObjectKey());
     }
 
+    private ResolvedUploadFields resolveUploadFields(MultipartFile file,
+                                                     List<Long> manualClassIds,
+                                                     List<Long> manualThemeIds,
+                                                     LocalDate manualActivityDate,
+                                                     Map<String, Long> classNameMap,
+                                                     Map<String, Long> themeNameMap,
+                                                     String visibility,
+                                                     AuthUserDetails currentUser) {
+        FilenameParseResult parseResult = filenameMetaParser.parse(file.getOriginalFilename());
+
+        List<Long> effectiveClassIds = manualClassIds == null ? new ArrayList<>() : new ArrayList<>(manualClassIds);
+        List<Long> effectiveThemeIds = manualThemeIds == null ? new ArrayList<>() : new ArrayList<>(manualThemeIds);
+        LocalDate effectiveActivityDate = manualActivityDate;
+
+        // Manual-first: only attempt filename fill when a field is missing.
+        if (effectiveClassIds.isEmpty() && parseResult.isStructureValid()) {
+            Long classId = classNameMap.get(parseResult.getClassName());
+            if (classId != null) {
+                effectiveClassIds = Collections.singletonList(classId);
+            }
+        }
+
+        if (effectiveThemeIds.isEmpty() && parseResult.isStructureValid()) {
+            Long themeId = themeNameMap.get(parseResult.getThemeName());
+            if (themeId != null) {
+                effectiveThemeIds = Collections.singletonList(themeId);
+            }
+        }
+
+        if (effectiveActivityDate == null && parseResult.isStructureValid() && parseResult.getActivityDate() != null) {
+            effectiveActivityDate = parseResult.getActivityDate();
+        }
+
+        effectiveClassIds = normalizeClassIdsForVisibility(effectiveClassIds, visibility, currentUser);
+        return new ResolvedUploadFields(effectiveClassIds, effectiveThemeIds, effectiveActivityDate);
+    }
+
+    private Map<String, Long> buildClassNameMap() {
+        List<KgClass> classes = classMapper.selectAll();
+        Map<String, Long> result = new LinkedHashMap<>();
+        if (classes == null) {
+            return result;
+        }
+        for (KgClass item : classes) {
+            if (item == null || StringUtils.isBlank(item.getClassName()) || item.getId() == null) {
+                continue;
+            }
+            result.put(item.getClassName().trim(), item.getId());
+        }
+        return result;
+    }
+
+    private Map<String, Long> buildThemeNameMap() {
+        List<KgTheme> themes = themeMapper.selectAll();
+        Map<String, Long> result = new LinkedHashMap<>();
+        if (themes == null) {
+            return result;
+        }
+        for (KgTheme item : themes) {
+            if (item == null || StringUtils.isBlank(item.getThemeName()) || item.getId() == null) {
+                continue;
+            }
+            result.put(item.getThemeName().trim(), item.getId());
+        }
+        return result;
+    }
+
+    private UploadFailedItemVO buildFailedItem(String originalFilename, String reason) {
+        UploadFailedItemVO item = new UploadFailedItemVO();
+        item.setOriginalFilename(StringUtils.defaultIfBlank(originalFilename, "unknown"));
+        item.setReason(reason);
+        return item;
+    }
+
+    private void safeDeleteObject(StorageResult storage) {
+        if (storage == null || StringUtils.isBlank(storage.getObjectKey()) || StringUtils.isBlank(storage.getProvider())) {
+            return;
+        }
+        try {
+            storageManager.delete(storage.getProvider(), storage.getObjectKey());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void cleanupFailedResource(Long resourceId) {
+        if (resourceId == null) {
+            return;
+        }
+        try {
+            resourceMapper.deleteResourceClasses(resourceId);
+            resourceMapper.deleteResourceThemes(resourceId);
+            resourceMapper.deleteResourceTags(resourceId);
+            resourceMapper.deleteById(resourceId);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void bindRelations(Long resourceId, List<Long> classIds, List<Long> themeIds, List<Long> tagIds) {
         if (classIds != null) {
             for (Long id : classIds) {
@@ -279,11 +412,11 @@ public class ResourceServiceImpl implements ResourceService {
         if (isPrincipal(user)) {
             return;
         }
-        String visibility = resource.getVisibility();
-        if (ResourceVisibility.PUBLIC.name().equalsIgnoreCase(visibility)) {
+        if (resource.getUploaderId() != null && resource.getUploaderId().equals(user.getId())) {
             return;
         }
-        if (ResourceVisibility.PRIVATE.name().equalsIgnoreCase(visibility) && resource.getUploaderId().equals(user.getId())) {
+        String visibility = resource.getVisibility();
+        if (ResourceVisibility.PUBLIC.name().equalsIgnoreCase(visibility)) {
             return;
         }
         if (ResourceVisibility.CLASS_ONLY.name().equalsIgnoreCase(visibility) && user.getClassId() != null) {
@@ -318,6 +451,24 @@ public class ResourceServiceImpl implements ResourceService {
             throw new BusinessException("无效的可见性设置");
         }
         return value;
+    }
+
+    private List<Long> normalizeClassIdsForVisibility(List<Long> classIds, String visibility, AuthUserDetails currentUser) {
+        if (!ResourceVisibility.CLASS_ONLY.name().equals(visibility)) {
+            return classIds == null ? Collections.emptyList() : classIds;
+        }
+
+        if (!isPrincipal(currentUser)) {
+            if (currentUser.getClassId() == null) {
+                throw new BusinessException("当前账号未绑定班级，无法设置本班可见");
+            }
+            return Collections.singletonList(currentUser.getClassId());
+        }
+
+        if (classIds == null || classIds.isEmpty()) {
+            throw new BusinessException("本班可见资源必须至少选择一个班级");
+        }
+        return classIds;
     }
 
     private SearchFilterDTO normalizeSearch(SearchFilterDTO filter) {
@@ -372,5 +523,29 @@ public class ResourceServiceImpl implements ResourceService {
             return "untitled";
         }
         return originalFilename;
+    }
+
+    private static class ResolvedUploadFields {
+        private final List<Long> classIds;
+        private final List<Long> themeIds;
+        private final LocalDate activityDate;
+
+        private ResolvedUploadFields(List<Long> classIds, List<Long> themeIds, LocalDate activityDate) {
+            this.classIds = classIds;
+            this.themeIds = themeIds;
+            this.activityDate = activityDate;
+        }
+
+        private List<Long> getClassIds() {
+            return classIds;
+        }
+
+        private List<Long> getThemeIds() {
+            return themeIds;
+        }
+
+        private LocalDate getActivityDate() {
+            return activityDate;
+        }
     }
 }

@@ -7,6 +7,7 @@ import com.hjc.kgms.model.dto.ResourceUploadDTO;
 import com.hjc.kgms.model.dto.SearchFilterDTO;
 import com.hjc.kgms.model.vo.HotTagVO;
 import com.hjc.kgms.model.vo.ResourceVO;
+import com.hjc.kgms.model.vo.UploadBatchResultVO;
 import com.hjc.kgms.security.AuthUserDetails;
 import com.hjc.kgms.service.ResourceService;
 import org.springframework.core.io.InputStreamResource;
@@ -34,9 +35,9 @@ public class ResourceController {
     }
 
     @PostMapping("/resources/upload")
-    public ApiResponse<List<ResourceVO>> upload(@RequestParam("files") MultipartFile[] files,
-                                                @ModelAttribute ResourceUploadDTO dto,
-                                                @AuthenticationPrincipal AuthUserDetails currentUser) {
+    public ApiResponse<UploadBatchResultVO> upload(@RequestParam("files") MultipartFile[] files,
+                                                   @ModelAttribute ResourceUploadDTO dto,
+                                                   @AuthenticationPrincipal AuthUserDetails currentUser) {
         return ApiResponse.ok(resourceService.upload(files, dto, currentUser));
     }
 
